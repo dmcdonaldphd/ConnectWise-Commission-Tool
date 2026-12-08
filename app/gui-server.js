@@ -30,7 +30,13 @@ async function createGuiServer(service) {
     try { return JSON.parse(text || '{}'); }
     catch { throw new Error('The request could not be read.'); }
   }
-  const assets = { '/styles.css': ['styles.css', 'text/css'], '/ui.js': ['ui.js', 'text/javascript'] };
+  const assets = {
+    '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+    '/ui.js': ['ui.js', 'text/javascript; charset=utf-8'],
+    '/assets/phdtech-logo-on-dark.png': ['assets/phdtech-logo-on-dark.png', 'image/png'],
+    '/assets/phdtech-shield.png': ['assets/phdtech-shield.png', 'image/png'],
+    '/assets/phdtech.ico': ['assets/phdtech.ico', 'image/vnd.microsoft.icon'],
+  };
   const server = http.createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -44,12 +50,13 @@ async function createGuiServer(service) {
       if ((api || url.pathname === '/') && !validToken(request.headers['x-session-token'] || url.searchParams.get('token')))
         return json(response, 403, { error: 'Reopen the Commission Tool to start a new session.' });
       if (request.method === 'GET' && url.pathname === '/') {
-        const html = fs.readFileSync(path.join(__dirname, 'ui', 'index.html'), 'utf8').replace('__SESSION_TOKEN__', token);
+        const html = fs.readFileSync(path.join(__dirname, 'ui', 'index.html'), 'utf8')
+          .replace('__SESSION_TOKEN__', token).replace('__APP_VERSION__', require('../package.json').version);
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return response.end(html);
       }
       if (request.method === 'GET' && assets[url.pathname]) {
         const [file, type] = assets[url.pathname];
-        response.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+        response.writeHead(200, { 'Content-Type': type });
         return response.end(fs.readFileSync(path.join(__dirname, 'ui', file)));
       }
       if (request.method === 'GET' && url.pathname === '/api/state') return json(response, 200, service.snapshot());

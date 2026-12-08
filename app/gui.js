@@ -18,7 +18,8 @@ async function main() {
   const { createGuiService } = require('./gui-service');
   const { createGuiServer } = require('./gui-server');
   if (process.argv.includes('--self-check')) {
-    for (const file of ['index.html', 'styles.css', 'ui.js']) fs.accessSync(path.join(__dirname, 'ui', file));
+    for (const file of ['index.html', 'styles.css', 'ui.js', 'assets/phdtech-logo-on-dark.png',
+      'assets/phdtech-shield.png', 'assets/phdtech.ico']) fs.accessSync(path.join(__dirname, 'ui', file));
     fs.accessSync(chromium.executablePath());
     console.log('Desktop launcher and interface are ready.');
     return;

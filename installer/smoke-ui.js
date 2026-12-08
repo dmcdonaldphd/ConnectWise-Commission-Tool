@@ -41,6 +41,10 @@ async function smokeUi(browser, requireApp, screenshot) {
     await page.goto(server.url);
     await page.waitForFunction(() => document.getElementById('selection-count').textContent === '2 of 2 selected');
     assert.equal(await page.locator('.workbook-row').count(), 2);
+    assert(await page.locator('.brand-logo').evaluate(image => image.complete && image.naturalWidth === 1388));
+    const favicon = await page.request.get(server.origin + '/assets/phdtech.ico');
+    assert.equal(favicon.status(), 200);
+    assert.equal((await favicon.body()).readUInt16LE(2), 1, 'Packaged favicon must be a Windows icon');
     if (screenshot) await page.screenshot({ path: screenshot, fullPage: true });
     await page.getByRole('button', { name: 'Change', exact: true }).click();
     await page.locator('#folder-dialog').waitFor({ state: 'visible' });

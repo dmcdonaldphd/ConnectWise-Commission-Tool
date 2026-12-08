@@ -21,6 +21,7 @@ function main() {
   const assembly = path.join(root, 'dist', 'launcher-version.cs');
   fs.writeFileSync(assembly, `using System.Reflection;\n[assembly: AssemblyTitle("PHDTech Commission Tool")]\n[assembly: AssemblyVersion("${metadata.version}.0")]\n`);
   run(csc, ['/nologo', '/target:winexe', '/platform:x64', '/reference:System.Windows.Forms.dll',
+    `/win32icon:${path.join(stage, 'app', 'ui', 'assets', 'phdtech.ico')}`,
     `/out:${path.join(stage, 'PHDTech Commission Tool.exe')}`, path.join(__dirname, 'launcher.cs'), assembly]);
   const node = path.join(stage, 'runtime', 'node.exe');
   const npm = process.env.npm_execpath || path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');

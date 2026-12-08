@@ -2,6 +2,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
 const { createGuiServer } = require('../app/gui-server');
 const { createGuiService } = require('../app/gui-service');
 
@@ -35,6 +37,18 @@ test('GUI serves only explicit assets and never arbitrary local files', async t 
   assert(response.headers.get('content-security-policy').includes("default-src 'self'"));
   for (const pathname of ['/package.json', '/app/settings.js', '/.env', '/styles.css/../package.json'])
     assert.equal((await fetch(f.base + pathname)).status, 404);
+});
+
+test('brand PNGs and Windows icon are served intact as binary assets', async t => {
+  const f = await fixture(t);
+  for (const [name, type] of [['phdtech-logo-on-dark.png', 'image/png'], ['phdtech-shield.png', 'image/png'], ['phdtech.ico', 'image/vnd.microsoft.icon']]) {
+    const response = await fetch(f.base + '/assets/' + name);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), type);
+    const received = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual(received, fs.readFileSync(path.join(__dirname, '../app/ui/assets', name)));
+  }
+  assert.equal((await fetch(f.base + '/assets/package.json')).status, 404);
 });
 test('write routes require JSON, bound request size, and return actionable operation errors', async t => {
   const f = await fixture(t);

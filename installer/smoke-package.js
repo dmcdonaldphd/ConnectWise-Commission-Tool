@@ -7,6 +7,47 @@ const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
 
+function assertEmbeddedShieldIcon(executable, icon) {
+  const pe = executable.readUInt32LE(0x3c);
+  const optional = pe + 24;
+  assert.equal(executable.readUInt16LE(optional), 0x20b, 'Expected Windows x64 PE image');
+  const sections = optional + executable.readUInt16LE(pe + 20);
+  function fileOffset(rva) {
+    for (let i = 0; i < executable.readUInt16LE(pe + 6); i++) {
+      const section = sections + i * 40;
+      const start = executable.readUInt32LE(section + 12);
+      const size = executable.readUInt32LE(section + 16);
+      if (rva >= start && rva < start + size) return executable.readUInt32LE(section + 20) + rva - start;
+    }
+    throw new Error('Icon resource address is outside the executable sections');
+  }
+  const resources = fileOffset(executable.readUInt32LE(optional + 112 + 2 * 8));
+  function entries(relative) {
+    const base = resources + relative;
+    const count = executable.readUInt16LE(base + 12) + executable.readUInt16LE(base + 14);
+    return Array.from({ length: count }, (_, i) => ({ id: executable.readUInt32LE(base + 16 + i * 8),
+      value: executable.readUInt32LE(base + 20 + i * 8) }));
+  }
+  function images(value) {
+    if (value & 0x80000000) return entries(value & 0x7fffffff).flatMap(entry => images(entry.value));
+    const data = resources + value;
+    const start = fileOffset(executable.readUInt32LE(data));
+    return [executable.subarray(start, start + executable.readUInt32LE(data + 4))];
+  }
+  const root = entries(0);
+  assert(root.some(entry => entry.id === 14), 'Launcher must contain a Windows icon group');
+  const icons = root.find(entry => entry.id === 3);
+  assert(icons, 'Launcher must contain icon image resources');
+  const embedded = images(icons.value);
+  assert.equal(icon.readUInt16LE(2), 1);
+  for (let i = 0; i < icon.readUInt16LE(4); i++) {
+    const entry = 6 + i * 16;
+    const start = icon.readUInt32LE(entry + 12);
+    const frame = icon.subarray(start, start + icon.readUInt32LE(entry + 8));
+    assert(embedded.some(image => image.equals(frame)), 'Every supplied shield icon size must be embedded unchanged');
+  }
+}
+
 async function main() {
   const appDir = path.resolve(process.argv[2]);
   assert.equal(process.platform, 'win32');
@@ -60,6 +101,7 @@ async function main() {
     assert.equal(await page.textContent('h1'), 'Packaged browser ready');
     await require('./smoke-ui').smokeUi(browser, requireApp);
     const launcher = fs.readFileSync(path.join(appDir, 'PHDTech Commission Tool.exe'));
+    assertEmbeddedShieldIcon(launcher, fs.readFileSync(path.join(appDir, 'app', 'ui', 'assets', 'phdtech.ico')));
     const pe = launcher.readUInt32LE(0x3c);
     assert.equal(launcher.readUInt32LE(pe), 0x4550, 'Launcher must be a Windows PE executable');
     assert.equal(launcher.readUInt16LE(pe + 24 + 68), 2, 'Launcher must use the GUI subsystem, without a console');

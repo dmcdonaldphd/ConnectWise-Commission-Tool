@@ -9,7 +9,7 @@ Chromium revision matching the locked Playwright version. On a workstation it
 requires no npm commands or separate browser download. Installation is per user,
 with a Start Menu shortcut and an optional desktop shortcut.
 
-Download `PHDTech-Commission-Tool-Setup-1.2.1.exe` from the desktop preview on the
+Download `PHDTech-Commission-Tool-Setup-1.3.0.exe` from the desktop preview on the
 [Releases page](https://github.com/dmcdonaldphd/ConnectWise-Commission-Tool/releases)
 and run it. Release downloads have no scheduled artifact expiry. Temporary review
 builds are also available from the **Windows installer preview** Actions workflow.
@@ -32,6 +32,18 @@ testing on a standard company workstation before general deployment.
 4. Review progress and each workbook's result. Before a write, the tool creates a timestamped file in the selected workbook folder's `Backups/` directory. **Run summary** opens the readable saved summary inside the app; failed and partially failed runs are explicitly identified.
 5. The writer edits XLSX files directly (no Microsoft Excel COM automation), and records reconciliation CSVs, run summaries and writer logs in that folder's `Logs/` directory.
 6. Open changed workbooks in Microsoft Excel and allow formula recalculation before using commission totals for payroll. Review any workbook-only invoices flagged for manual review.
+
+## PHDTech branding
+
+The UI uses the supplied PHDTech horizontal logo for dark backgrounds and the
+shield artwork for the favicon, Windows executable, shortcuts and installer.
+Original PNG artwork is bundled without redrawing or recoloring; the multi-size
+ICO preserves the shield's proportions and transparency. Branding assets load
+locally from the installed app.
+
+The palette uses dark blue `#003678` and the light-blue gradient `#20c3f3` →
+`#1ea6df` → `#1c8ccc`. Main button labels use white on dark blue for contrast;
+the gradient appears in accents and progress. Status colors retain their meaning.
 
 ## Workbook folder and settings
 
@@ -93,7 +105,7 @@ explicitly empty source date clears an old date. A missing response field or
 invalid subtotal, balance, or date holds that project's changes for review rather
 than inferring a value. Historical `Paid to Emp*` worksheets are never updated.
 
-Version 1.2.1 also replaces ordinary workbook formulas in those four source
+Version 1.3.0 also replaces ordinary workbook formulas in those four source
 columns with validated ConnectWise values. Cached formula results that already
 match are replaced too, preventing Excel from recalculating different values
 later. The audit identifies these replacements, and the original formula remains

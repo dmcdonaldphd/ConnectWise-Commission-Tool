@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="session-token" content="__SESSION_TOKEN__">
   <title>PHDTech · Commission Tool</title>
+  <link rel="icon" href="/assets/phdtech.ico" sizes="any">
   <link rel="stylesheet" href="/styles.css">
   <script src="/ui.js" defer></script>
 </head>
 <body>
-  <header class="topbar"><div class="brand"><span class="brand-mark">PHD</span><span>PHDTech <span class="brand-divider">/</span> Commission Tool</span></div><span class="local-badge"><span></span> Desktop workspace</span></header>
+  <header class="topbar"><div class="brand"><img class="brand-logo" src="/assets/phdtech-logo-on-dark.png" alt="PHDTech — Smarter Telecom &amp; Security"><span class="brand-title">Commission Tool</span></div><span class="local-badge"><span></span> Desktop workspace</span></header>
   <main>
     <div class="page-heading"><div><p class="eyebrow">SALES OPERATIONS</p><h1>Commission reconciliation</h1><p class="subtitle">Bring your commission workbooks up to date with ConnectWise.</p></div><span id="phase-badge" class="pill">Getting ready</span></div>
     <ol class="steps" aria-label="Reconciliation steps"><li id="step-1"><span>01</span> Choose workbooks</li><li id="step-2"><span>02</span> Connect to ConnectWise</li><li id="step-3"><span>03</span> Review results</li></ol>
@@ -38,7 +39,7 @@
     </div>
     <section id="results" class="card results-card" aria-labelledby="results-heading" hidden><div class="card-heading"><div><p class="eyebrow">RUN OUTCOME</p><h2 id="results-heading">Reconciliation results</h2><p id="result-overview" class="muted" aria-live="polite"></p></div><div class="folder-actions"><button id="open-logs" class="button secondary">Logs folder</button><button id="open-backups" class="button secondary">Backups folder</button></div></div><div class="table-scroll"><table><thead><tr><th>Workbook</th><th>Result</th><th>Changes</th><th>Details</th></tr></thead><tbody id="result-rows"></tbody></table></div></section>
     <details id="activity" class="card activity"><summary>Activity log <span>Technical details for this session</span></summary><pre id="log" aria-label="Activity log"></pre></details>
-    <footer>PHDTech <span>·</span> Commission Tool <span>·</span> Your workbooks stay on this computer or your selected shared drive.</footer>
+    <footer>PHDTech <span>·</span> Commission Tool <span>·</span> v__APP_VERSION__ <span>·</span> Your workbooks stay on this computer or your selected shared drive.</footer>
   </main>
   <dialog id="folder-dialog"><form id="folder-form"><div class="dialog-heading"><h2>Choose your workbook folder</h2><button type="button" class="button subtle close-dialog" aria-label="Close">✕</button></div><p>The Windows folder picker could not be opened. Enter the full folder path below.</p><label class="field-label" for="folder-input">Folder path</label><input id="folder-input" class="text-input" placeholder="C:\Company\Commission Workbooks" required><div class="dialog-actions"><button type="button" class="button secondary close-dialog">Cancel</button><button class="button primary" type="submit">Save folder</button></div></form></dialog>
   <dialog id="summary-dialog" class="summary-dialog"><div class="dialog-heading"><h2 id="summary-title">Run summary</h2><button class="button subtle close-dialog" aria-label="Close">✕</button></div><pre id="summary-text"></pre></dialog>

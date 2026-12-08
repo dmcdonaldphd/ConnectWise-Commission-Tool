@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.2.1"
+  #define AppVersion "1.3.0"
 #endif
 #ifndef PackageDir
   #define PackageDir "..\dist\package"
@@ -25,6 +25,7 @@ OutputDir=..\dist
 OutputBaseFilename=PHDTech-Commission-Tool-Setup-{#AppVersion}
 UninstallDisplayIcon={app}\PHDTech Commission Tool.exe
 SetupLogging=yes
+SetupIconFile={#PackageDir}\app\ui\assets\phdtech.ico
 RestartApplications=no
 
 [Tasks]

@@ -5,7 +5,8 @@ const path = require('node:path');
 
 const APP_FILES = ['app.js', 'audit.js', 'commission-menu.js', 'connectwise.js',
   'paths.js', 'settings.js', 'workbook.js', 'xlsx-writer.js', 'log.js',
-  'gui.js', 'gui-service.js', 'gui-server.js', 'ui/index.html', 'ui/styles.css', 'ui/ui.js'];
+  'gui.js', 'gui-service.js', 'gui-server.js', 'ui/index.html', 'ui/styles.css', 'ui/ui.js',
+  'ui/assets/phdtech-logo-on-dark.png', 'ui/assets/phdtech-shield.png', 'ui/assets/phdtech.ico'];
 const ROOT_FILES = ['package.json', 'package-lock.json', 'Run Commission Tool.cmd', 'Quick Start.txt',
   'app', 'runtime', 'node_modules', 'browsers', 'build-info.json', 'PHDTech Commission Tool.exe'];
 
