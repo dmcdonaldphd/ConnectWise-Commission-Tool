@@ -9,9 +9,10 @@ Chromium revision matching the locked Playwright version. On a workstation it
 requires no npm commands or separate browser download. Installation is per user,
 with a Start Menu shortcut and an optional desktop shortcut.
 
-Preview builds are available from the **Windows installer preview** GitHub Actions
-workflow. Open a successful run, download its **PHDTech-Commission-Tool-Windows-x64**
-artifact, extract the ZIP, and run `PHDTech-Commission-Tool-Setup-1.2.0.exe`.
+Download `PHDTech-Commission-Tool-Setup-1.2.1.exe` from the desktop preview on the
+[Releases page](https://github.com/dmcdonaldphd/ConnectWise-Commission-Tool/releases)
+and run it. Release downloads have no scheduled artifact expiry. Temporary review
+builds are also available from the **Windows installer preview** Actions workflow.
 Launch the installed application from the Start Menu. For acceptance testing,
 choose a folder holding copies of the commission workbooks before processing.
 The installed application shares the remembered folder and browser profile with
@@ -91,6 +92,14 @@ paid amount and paid date. Differing nonblank values are corrected too. An
 explicitly empty source date clears an old date. A missing response field or
 invalid subtotal, balance, or date holds that project's changes for review rather
 than inferring a value. Historical `Paid to Emp*` worksheets are never updated.
+
+Version 1.2.1 also replaces ordinary workbook formulas in those four source
+columns with validated ConnectWise values. Cached formula results that already
+match are replaced too, preventing Excel from recalculating different values
+later. The audit identifies these replacements, and the original formula remains
+in the pre-write backup. Commission formulas, percentages, notes and paycheck
+information remain protected. Shared/array formula groups are not partially
+overwritten; unsupported groups stop the write without replacing the workbook.
 
 ## Payment corrections and run results
 

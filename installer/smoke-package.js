@@ -30,6 +30,7 @@ async function main() {
     const sheet = workbook.addWorksheet('Commission');
     const values = { '%': 0.1, 'Company': 'Synthetic company', 'Project ID': 101,
       'Project/Ticket': 'Synthetic project', 'Invoice #': 'SYNTHETIC-1',
+      'Inv Amt (Pretax)': { formula: '1+1', result: 2 },
       'Comm': { formula: '1*0', result: 0 } };
     sheet.addTable({ name: 'Table1', ref: 'A1', headerRow: true, totalsRow: true,
       columns: headers.map(name => ({ name, ...(name === 'Comm' ? { totalsRowFunction: 'sum' } : {}) })),

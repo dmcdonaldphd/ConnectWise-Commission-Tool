@@ -789,8 +789,12 @@ async function reconcileWorkbook(context, workbookFilename, { onProgress } = {})
 
           if (existingRow) {
             const fieldChanges = [];
+            const hasSourceFormula = field => {
+              const value = sheet.getRow(existingRow.rowNumber).getCell(commissionColumns.get(field)).value;
+              return !!value && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value);
+            };
 
-            if (!hasValue(existingRow.invoiceAmount) || !amountsMatch(existingRow.invoiceAmount, pretaxAmount)) {
+            if (hasSourceFormula('Inv Amt (Pretax)') || !hasValue(existingRow.invoiceAmount) || !amountsMatch(existingRow.invoiceAmount, pretaxAmount)) {
               fieldChanges.push({
                 field: 'Inv Amt (Pretax)',
                 oldValue: existingRow.invoiceAmount,
@@ -798,7 +802,7 @@ async function reconcileWorkbook(context, workbookFilename, { onProgress } = {})
               });
             }
 
-            if (formatDate(existingRow.invoiceDate, true) !== formatDate(invoiceDate, true)) {
+            if (hasSourceFormula('Invoice Date') || formatDate(existingRow.invoiceDate, true) !== formatDate(invoiceDate, true)) {
               fieldChanges.push({
                 field: 'Invoice Date',
                 oldValue: existingRow.invoiceDate,
@@ -806,11 +810,11 @@ async function reconcileWorkbook(context, workbookFilename, { onProgress } = {})
               });
             }
 
-            if (desiredPaidAmount === null ? hasValue(existingRow.paidAmount)
-              : !hasValue(existingRow.paidAmount) || !amountsMatch(existingRow.paidAmount, desiredPaidAmount)) {
+            if (hasSourceFormula('Paid Amt (Pretax)') || (desiredPaidAmount === null ? hasValue(existingRow.paidAmount)
+              : !hasValue(existingRow.paidAmount) || !amountsMatch(existingRow.paidAmount, desiredPaidAmount))) {
               fieldChanges.push({ field: 'Paid Amt (Pretax)', oldValue: existingRow.paidAmount, newValue: desiredPaidAmount });
             }
-            if (formatDate(existingRow.paidDate, true) !== formatDate(desiredPaidDate, true)) {
+            if (hasSourceFormula('Paid Date') || formatDate(existingRow.paidDate, true) !== formatDate(desiredPaidDate, true)) {
               fieldChanges.push({ field: 'Paid Date', oldValue: existingRow.paidDate, newValue: desiredPaidDate });
             }
 
@@ -882,7 +886,7 @@ async function reconcileWorkbook(context, workbookFilename, { onProgress } = {})
                       oldDisplay,
                     newValue:
                       newDisplay,
-                    notes: '',
+                    notes: hasSourceFormula(change.field) ? 'Replaced workbook formula with ConnectWise source value.' : '',
                   }
                 );
               }

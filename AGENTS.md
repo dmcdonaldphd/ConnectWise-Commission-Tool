@@ -12,6 +12,9 @@ tests; avoid major rewrites or additional dependencies without a demonstrated ne
 - ConnectWise is authoritative for every amount/date field populated from it.
   Correct differing nonblank values. Explicit blank dates may clear stale dates;
   absent response fields or malformed values must not be interpreted as zero/blank.
+  Ordinary formulas in Commission's four managed amount/date fields are replaced
+  with validated source values, even when their cached values match. Preserve all
+  other formulas. Never replace part of a shared/array formula group.
 - Preserve the full-payment commission eligibility rule. A fully paid invoice's
   pretax commission basis is its subtotal; unpaid/partial invoices have blank paid
   fields. Never substitute a partial gross payment for a pretax commission basis.
