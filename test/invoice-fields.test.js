@@ -100,7 +100,7 @@ function source(invoice, { project = 101, amount = 1234.56, date = SOURCE_DATE,
     date_paid: status === 'Paid' ? SOURCE_DATE : null };
 }
 
-async function reconcile(fixture, invoices, { failInvoice, failProject } = {}) {
+async function reconcile(fixture, invoices, { failInvoice, failProject, onProgress } = {}) {
   const requests = [];
   const context = { request: { post: async (url, options) => {
     const outer = JSON.parse(new URLSearchParams(options.data).get('actionMessage'));
@@ -125,7 +125,7 @@ async function reconcile(fixture, invoices, { failInvoice, failProject } = {}) {
   } } };
   let outcome;
   try {
-    outcome = await reconcileWorkbook(context, path.basename(fixture.target));
+    outcome = await reconcileWorkbook(context, path.basename(fixture.target), { onProgress });
     fixture.lastAuditPath = outcome.auditLogPath;
   } catch (error) {
     fixture.lastAuditPath = error.auditLogPath;
@@ -333,11 +333,13 @@ test('duplicate invoice metadata header is rejected without modifying the origin
   assert.deepEqual(fs.readFileSync(f.target), malformed);
 });
 
-test('writer rejects formula replacement in invoice metadata and preserves the original', async t => {
+test('writer replaces an ordinary formula in a ConnectWise-owned amount field', async t => {
   const f = await setup(t, [record('INV-1', 101, { 'Inv Amt (Pretax)': { formula: '1+1', result: 2 } })]);
-  await assert.rejects(writeWorkbook({ workbookPath: f.target, existingRowUpdates: [{ rowNumber: 2,
-    projectID: 101, invoice: 'INV-1', changes: [{ field: 'Inv Amt (Pretax)', newValue: 1234.56 }] }] }), /attempted to replace formula/);
-  assert.deepEqual(fs.readFileSync(f.target), f.before);
+  await writeWorkbook({ workbookPath: f.target, existingRowUpdates: [{ rowNumber: 2,
+    projectID: 101, invoice: 'INV-1', changes: [{ field: 'Inv Amt (Pretax)', newValue: 1234.56 }] }] });
+  const saved = await loadWorkbook(f.target);
+  assert.equal(saved.getWorksheet('Commission').getCell('H2').value, 1234.56);
+  assert.equal(saved.getWorksheet('Commission').getCell('K2').value.formula, 'I2*A2');
 });
 
 async function rewriteFixture(fixture, change) {
@@ -522,7 +524,7 @@ test('saves audits and summaries for matching no-change runs without creating ba
 });
 
 test('writer failures retain a backup and an audit distinguishing proposals from applied changes', async t => {
-  const f = await setup(t, [record('INV-A', 101, { 'Inv Amt (Pretax)': { formula: '1+1', result: 2 } })]);
+  const f = await setup(t, [record('INV-A', 101, { 'Inv Amt (Pretax)': { formula: '1+1', result: 2, shareType: 'array', ref: 'H2:H2' } })]);
   await assert.rejects(reconcile(f, [source('INV-A')]), /Workbook update failed/);
   assert.deepEqual(fs.readFileSync(f.target), f.before);
   const csv = audit(f);
@@ -597,4 +599,163 @@ test('selected-folder reconciliation writes only the selected copy, with backups
   assert.equal(path.dirname(result.outcome.backupPath), path.join(selected, 'Backups'));
   assert.equal(paths.PROFILE_DIR, path.join(state, 'connectwise-profile'));
   assert.deepEqual(fs.readdirSync(path.join(state, 'Temp')), []);
+});
+
+test('desktop progress observes the real engine and reporting errors cannot interrupt a save', async t => {
+  const f = await setup(t, [{ 'Project ID': 101, 'Invoice #': 'INV-UI' }]);
+  const stages = [];
+  const result = await reconcile(f, [source('INV-UI')], { onProgress: update => {
+    stages.push(update.stage);
+    throw new Error('Synthetic disconnected UI');
+  } });
+  assert.equal(result.outcome.status, 'COMPLETED');
+  assert.equal(result.outcome.workbookWritten, true);
+  assert.deepEqual(stages, ['retrieving', 'reconciling', 'saving']);
+  assert.equal(result.cell(2, 'Inv Amt (Pretax)').value, 1234.56);
+});
+
+test('failed engine runs expose their saved summary and unchanged-write outcome to the UI', async t => {
+  const f = await setup(t, [{ 'Project ID': 101 }], { headers: HEADERS.filter(name => name !== 'Invoice Date') });
+  await assert.rejects(reconcile(f, []), error => {
+    assert(fs.existsSync(error.summaryLogPath));
+    assert.equal(error.runResult.workbookWritten, false);
+    assert.equal(error.runResult.status, 'FAILED');
+    assert.match(fs.readFileSync(error.summaryLogPath, 'utf8'), /Result: Failed/);
+    return true;
+  });
+});
+
+test('H8 formula permits seven source updates and two blank-row fills without changing commission formulas', async t => {
+  const records = Array.from({ length: 7 }, (_, i) => record(`INV-${i + 1}`));
+  records[6]['Inv Amt (Pretax)'] = { formula: '1+1', result: 2 };
+  records.push(record(null), record(null));
+  const f = await setup(t, records);
+  const result = await reconcile(f, Array.from({ length: 9 }, (_, i) => source(`INV-${i + 1}`, { status: 'Paid' })));
+  assert.equal(result.outcome.status, 'COMPLETED');
+  assert.equal(result.outcome.summary.rowsUpdated, 7);
+  assert.equal(result.outcome.summary.blankRowsFilled, 2);
+  assert.equal(result.cell(8, 'Inv Amt (Pretax)').value, 1234.56);
+  assert.equal(result.cell(9, 'Invoice #').value, 'INV-8');
+  assert.equal(result.cell(10, 'Invoice #').value, 'INV-9');
+  for (let row = 2; row <= 10; row++) {
+    assert.equal(result.cell(row, 'Comm').value.formula, `I${row}*A${row}`);
+    assert.equal(result.cell(row, '%').value, 0.1);
+  }
+  assert.deepEqual(fs.readFileSync(result.outcome.backupPath), f.before);
+});
+
+test('source formulas are replaced even when their cached values already match ConnectWise', async t => {
+  const f = await setup(t, [record('INV-FORMULA', 101, {
+    'Inv Amt (Pretax)': { formula: '1234.56', result: 1234.56 },
+    'Invoice Date': { formula: 'DATE(2026,10,15)', result: INVOICE_DATE },
+    'Paid Amt (Pretax)': { formula: 'H2', result: 1234.56 },
+    'Paid Date': { formula: 'F2', result: INVOICE_DATE },
+    'Paycheck Date': { formula: 'DATE(2026,11,1)', result: new Date('2026-11-01T00:00:00.000Z') },
+  })], { headers: REORDERED, history: ['PAID-OLD'] });
+  const beforeZip = await JSZip.loadAsync(f.before);
+  const first = await reconcile(f, [source('INV-FORMULA', { status: 'Paid' })]);
+  assert.equal(first.outcome.workbookWritten, true);
+  assert.equal(first.cell(2, 'Inv Amt (Pretax)').value, 1234.56);
+  assert.equal(first.cell(2, 'Paid Amt (Pretax)').value, 1234.56);
+  assert(first.cell(2, 'Invoice Date').value instanceof Date);
+  assert(first.cell(2, 'Paid Date').value instanceof Date);
+  assert.equal(first.cell(2, 'Comm').value.formula, 'L2*E2');
+  assert.equal(first.cell(2, 'Paycheck Date').value.formula, 'DATE(2026,11,1)');
+  assert.equal(first.cell(2, 'Notes').value, 'Keep notes');
+  assert.equal((audit(f).match(/Replaced workbook formula with ConnectWise source value/g) || []).length, 4);
+  const afterZip = await JSZip.loadAsync(fs.readFileSync(f.target));
+  for (const part of ['xl/worksheets/sheet2.xml', 'xl/worksheets/sheet3.xml', 'xl/worksheets/sheet4.xml']) {
+    assert.equal(await beforeZip.file(part).async('string'), await afterZip.file(part).async('string'));
+  }
+  const second = await reconcile(f, [source('INV-FORMULA', { status: 'Paid' })]);
+  assert.equal(second.outcome.workbookWritten, false);
+});
+
+test('blank source dates and unpaid eligibility remove source formulas rather than retaining recalculating cells', async t => {
+  const f = await setup(t, [record('INV-BLANK', 101, {
+    'Inv Amt (Pretax)': 1234.56,
+    'Invoice Date': { formula: 'IF(1=1,"",0)', result: '' },
+    'Paid Amt (Pretax)': { formula: 'IF(1=1,"",100)', result: '' },
+    'Paid Date': { formula: 'IF(1=1,"",0)', result: '' },
+  })]);
+  const result = await reconcile(f, [source('INV-BLANK', { date: null })]);
+  assert.equal(result.outcome.workbookWritten, true);
+  for (const field of ['Invoice Date', 'Paid Amt (Pretax)', 'Paid Date']) assert.equal(result.cell(2, field).value, null);
+  assert.equal(result.cell(2, 'Comm').value.formula, 'I2*A2');
+});
+
+test('blank-row fills replace ordinary formulas only in the four source fields', async t => {
+  const f = await setup(t, [record(null, 101, {
+    'Inv Amt (Pretax)': { formula: '1+1', result: 2 },
+    'Invoice Date': { formula: 'DATE(2026,1,1)', result: OLD_DATE },
+    'Paid Amt (Pretax)': { formula: 'H2', result: 2 },
+    'Paid Date': { formula: 'F2', result: OLD_DATE },
+    'Paycheck Date': { formula: 'DATE(2026,11,1)', result: OLD_DATE },
+  })]);
+  const result = await reconcile(f, [source('INV-FILL', { status: 'Paid' })]);
+  assert.equal(result.outcome.summary.blankRowsFilled, 1);
+  assert.equal(result.cell(2, 'Inv Amt (Pretax)').value, 1234.56);
+  assert.equal(result.cell(2, 'Paid Amt (Pretax)').value, 1234.56);
+  assert.equal(result.cell(2, 'Comm').value.formula, 'I2*A2');
+  assert.equal(result.cell(2, 'Paycheck Date').value.formula, 'DATE(2026,11,1)');
+});
+
+test('writer continues to reject updates to commission, percentage, notes and paycheck fields', async t => {
+  const f = await setup(t, [record('INV-PROTECTED')]);
+  for (const field of ['Comm', '%', 'Notes', 'Paycheck Date']) {
+    await assert.rejects(writeWorkbook({ workbookPath: f.target, existingRowUpdates: [{ rowNumber: 2,
+      projectID: 101, invoice: 'INV-PROTECTED', changes: [{ field, newValue: 999 }] }] }), /Unexpected.*field/i);
+    assert.deepEqual(fs.readFileSync(f.target), f.before);
+  }
+});
+
+test('source formula replacement removes stale calculation-chain entries without table growth', async t => {
+  const f = await setup(t, [record('INV-CALC', 101, { 'Inv Amt (Pretax)': { formula: '1+1', result: 2 } })]);
+  const zip = await JSZip.loadAsync(f.before);
+  zip.file('xl/calcChain.xml', '<calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="H2" i="1"/><c r="K2" i="1"/></calcChain>');
+  const rels = await zip.file('xl/_rels/workbook.xml.rels').async('string');
+  zip.file('xl/_rels/workbook.xml.rels', rels.replace('</Relationships>', '<Relationship Id="rIdCalcTest" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain" Target="calcChain.xml"/></Relationships>'));
+  const types = await zip.file('[Content_Types].xml').async('string');
+  zip.file('[Content_Types].xml', types.replace('</Types>', '<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/></Types>'));
+  fs.writeFileSync(f.target, await zip.generateAsync({ type: 'nodebuffer' }));
+  const result = await reconcile(f, [source('INV-CALC')]);
+  assert.equal(result.outcome.status, 'COMPLETED');
+  const saved = await JSZip.loadAsync(fs.readFileSync(f.target));
+  assert.equal(saved.file('xl/calcChain.xml'), null);
+  assert(!(await saved.file('xl/_rels/workbook.xml.rels').async('string')).includes('/calcChain'));
+  assert(!(await saved.file('[Content_Types].xml').async('string')).includes('/xl/calcChain.xml'));
+});
+
+test('grouped source formulas remain protected and a stopped write leaves the original intact', async t => {
+  const f = await setup(t, [record('INV-GROUP'), record('INV-OTHER')]);
+  await rewriteFixture(f, workbook => {
+    workbook.getWorksheet('Commission').getCell('H2').value = { formula: '1+1', result: 2, shareType: 'array', ref: 'H2:I3' };
+  });
+  await assert.rejects(writeWorkbook({ workbookPath: f.target, existingRowUpdates: [{ rowNumber: 3,
+    projectID: 101, invoice: 'INV-OTHER', changes: [{ field: 'Paid Amt (Pretax)', newValue: 1234.56 }] }] }), /formula range/i);
+  assert.deepEqual(fs.readFileSync(f.target), f.before);
+});
+
+test('paid-history invoices and invalid source responses do not authorize source-formula replacement', async t => {
+  const f = await setup(t, [record('INV-HISTORY', 101, {
+    'Inv Amt (Pretax)': { formula: '1+1', result: 2 },
+  }), record('INV-INVALID', 202, {
+    'Inv Amt (Pretax)': { formula: '2+2', result: 4 },
+  })], { history: ['INV-HISTORY'] });
+  const result = await reconcile(f, [source('INV-HISTORY'), source('INV-INVALID', { project: 202, amount: 'invalid' })]);
+  assert.equal(result.outcome.workbookWritten, false);
+  assert.equal(result.outcome.status, 'COMPLETED_WITH_ERRORS');
+  assert.deepEqual(fs.readFileSync(f.target), f.before);
+});
+
+test('shared source formula groups are not broken by replacing only their master', async t => {
+  const f = await setup(t, [record('INV-MASTER'), record('INV-FOLLOWER')]);
+  await rewriteFixture(f, workbook => {
+    const sheet = workbook.getWorksheet('Commission');
+    sheet.getCell('H2').value = { formula: '1+1', result: 2, shareType: 'shared', ref: 'H2:H3' };
+    sheet.getCell('H3').value = { sharedFormula: 'H2', result: 2 };
+  });
+  await assert.rejects(writeWorkbook({ workbookPath: f.target, existingRowUpdates: [{ rowNumber: 2,
+    projectID: 101, invoice: 'INV-MASTER', changes: [{ field: 'Inv Amt (Pretax)', newValue: 1234.56 }] }] }), /shared formula range/i);
+  assert.deepEqual(fs.readFileSync(f.target), f.before);
 });

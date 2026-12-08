@@ -13,6 +13,7 @@ const REQUIRED = ['%', 'Company', 'Project ID', 'Project/Ticket', 'Notes',
   'Invoice Date', 'Invoice #', 'Inv Amt (Pretax)', 'Paid Amt (Pretax)', 'Paid Date', 'Comm', 'Paycheck Date'];
 const MANAGED = new Set(['%', 'company', 'project id', 'project/ticket',
   'notes', 'invoice date', 'invoice #', 'inv amt (pretax)', 'paid amt (pretax)', 'paid date', 'paycheck date']);
+const SOURCE_FIELDS = new Set(['invoice date', 'inv amt (pretax)', 'paid date', 'paid amt (pretax)']);
 const XML_ESC = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
   .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 const XML_UNESC = s => String(s).replace(/&(?:amp|lt|gt|quot|apos);/g, x => ({
@@ -123,7 +124,25 @@ function cValue(raw) {
   return Number.isFinite(Number(m[1])) ? Number(m[1]) : XML_UNESC(m[1]);
 }
 function isPresent(raw) { const v = cValue(raw); return hasFormula(raw) || (v !== null && v !== ''); }
-function hasFormula(raw) { return !!raw && /<f(?:\s|>)/.test(raw); }
+function hasFormula(raw) { return !!raw && /<f(?:\s|\/?>)/.test(raw); }
+function groupedFormulaRanges(rows) {
+  const ranges = [];
+  for (const row of rows.values()) {
+    for (const raw of row.cells.values()) {
+      const tag = /<f\b([^>]*?)(?:\/>|>)/.exec(raw);
+      if (!tag) continue;
+      const a = attrs(tag[1]);
+      if (!a.ref) continue;
+      const range = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/i.exec(a.ref);
+      if (!range) fail(`Safety stop: unsupported formula range ${a.ref}.`);
+      const left = colnum(range[1]), top = Number(range[2]);
+      const right = colnum(range[3] || range[1]), bottom = Number(range[4] || range[2]);
+      if (left > right || top > bottom) fail(`Safety stop: invalid formula range ${a.ref}.`);
+      ranges.push({ left, top, right, bottom, kind: a.t || 'grouped', ref: a.ref });
+    }
+  }
+  return ranges;
+}
 function ensureRow(table, rows, rowNumber) {
   if (!Number.isSafeInteger(rowNumber) || rowNumber < table.dataStart || rowNumber > table.dataEnd)
     fail(`Row ${rowNumber} is outside the Commission table data range ${table.dataStart}:${table.dataEnd}.`);
@@ -150,9 +169,9 @@ function replaceCellRef(raw, newRow) {
   const newRef = a.r.replace(/\d+$/, String(newRow));
   return raw.replace(/^<c\b[^>]*>/, opening[0].replace(/\br="[^"]+"/, `r="${newRef}"`));
 }
-function assignCell(row, col, value, isDate, highlight, styles, allowRemovingMovedFormula=false) {
+function assignCell(row, col, value, isDate, highlight, styles, allowRemovingFormula=false) {
   const old = row.cells.get(col);
-  if (hasFormula(old) && !allowRemovingMovedFormula) fail(`Safety stop: attempted to replace formula at ${colname(col)}${row.rowNumber}.`);
+  if (hasFormula(old) && !allowRemovingFormula) fail(`Safety stop: attempted to replace formula at ${colname(col)}${row.rowNumber}.`);
   const a = cellAttrs(old);
   if (a.cm || a.vm) fail(`Safety stop: unsupported Excel cell metadata at ${colname(col)}${row.rowNumber}.`);
   let baseStyle = Number(a.s || 0);
@@ -565,6 +584,30 @@ async function writeWorkbook(payload) {
   const styles = makeStyles(styleXml);
   const h = table.headers;
   const affected = new Set();
+  const formulaRanges = groupedFormulaRanges(rows);
+  let sourceFormulaRemoved = false;
+  function assignSourceCell(row, field, value, highlight) {
+    if (!SOURCE_FIELDS.has(field)) fail(`Unexpected reconciliation update field: ${field}`);
+    const col = h.get(field);
+    const reference = `${colname(col)}${row.rowNumber}`;
+    // Shared/array formulas can own other cells, including cells with no <f>.
+    // Never break such a group by replacing a master or one of its results.
+    const group = formulaRanges.find(g => col >= g.left && col <= g.right && row.rowNumber >= g.top && row.rowNumber <= g.bottom);
+    if (group) fail(`Safety stop: ${field} at ${reference} belongs to ${group.kind} formula range ${group.ref}; cannot replace part of a grouped formula.`);
+    const old = row.cells.get(col);
+    const formula = old && /<f\b([^>]*?)(?:\/>|>)/.exec(old);
+    const a = formula ? attrs(formula[1]) : {};
+    if ((a.t && a.t !== 'normal') || a.si !== undefined)
+      fail(`Safety stop: ${field} at ${reference} uses a grouped formula; its formula range must remain intact.`);
+    // Only these four ConnectWise-owned fields may replace ordinary formulas.
+    // Commission calculations, identifiers and employee-maintained fields keep
+    // the generic formula protection, and rich-cell metadata still stops here.
+    assignCell(row, col, value, field === 'paid date' || field === 'invoice date', highlight, styles, true);
+    if (hasFormula(old)) {
+      sourceFormulaRemoved = true;
+      trace(`Replaced workbook formula in ConnectWise source field ${field} at ${reference}.`);
+    }
+  }
   const insertions = insertionRows(payload);
   // Defend the writer boundary too: no fill/insert may reuse an invoice number
   // already in Commission or reserved by an earlier operation in this payload.
@@ -591,8 +634,7 @@ async function writeWorkbook(payload) {
     for (const change of u.changes || []) {
       const field = normalized(change.field);
       if (!MANAGED.has(field)) fail(`Unexpected field update: ${change.field}`);
-      if (!['invoice date', 'inv amt (pretax)', 'paid date', 'paid amt (pretax)'].includes(field)) fail(`Unexpected reconciliation update field: ${change.field}`);
-      assignCell(row, h.get(field), change.newValue, field === 'paid date' || field === 'invoice date', 'yellow', styles);
+      assignSourceCell(row, field, change.newValue, 'yellow');
       affected.add(row.rowNumber);
     }
   }
@@ -601,10 +643,10 @@ async function writeWorkbook(payload) {
     verifyProject(row, fill.projectID, h, ss);
     if (isPresent(row.cells.get(h.get('invoice #')))) fail(`Refusing to overwrite existing invoice at row ${fill.rowNumber}.`);
     assignCell(row, h.get('invoice #'), String(fill.invoice), false, 'green', styles);
-    assignCell(row, h.get('inv amt (pretax)'), fill.invoiceAmount, false, 'green', styles);
-    assignCell(row, h.get('invoice date'), fill.invoiceDate, true, 'green', styles);
-    assignCell(row, h.get('paid amt (pretax)'), fill.paidAmount, false, 'green', styles);
-    assignCell(row, h.get('paid date'), fill.paidDate, true, 'green', styles);
+    assignSourceCell(row, 'inv amt (pretax)', fill.invoiceAmount, 'green');
+    assignSourceCell(row, 'invoice date', fill.invoiceDate, 'green');
+    assignSourceCell(row, 'paid amt (pretax)', fill.paidAmount, 'green');
+    assignSourceCell(row, 'paid date', fill.paidDate, 'green');
     affected.add(row.rowNumber);
   }
   if (insertions.length) {
@@ -645,10 +687,10 @@ async function writeWorkbook(payload) {
       assignCell(row, h.get('project id'), Number(insert.projectID), false, null, styles);
       assignCell(row, h.get('project/ticket'), insert.description, false, null, styles);
       assignCell(row, h.get('invoice #'), insert.invoice, false, null, styles);
-      assignCell(row, h.get('inv amt (pretax)'), insert.invoiceAmount, false, null, styles);
-      assignCell(row, h.get('invoice date'), insert.invoiceDate, true, null, styles);
-      assignCell(row, h.get('paid amt (pretax)'), insert.paidAmount, false, null, styles);
-      assignCell(row, h.get('paid date'), insert.paidDate, true, null, styles);
+      assignSourceCell(row, 'inv amt (pretax)', insert.invoiceAmount, null);
+      assignSourceCell(row, 'invoice date', insert.invoiceDate, null);
+      assignSourceCell(row, 'paid amt (pretax)', insert.paidAmount, null);
+      assignSourceCell(row, 'paid date', insert.paidDate, null);
       // Match the old Excel writer: green highlight across the entire new row.
       // This changes only cell style, leaving Commission formulas untouched.
       for (let col=1; col<=table.endCol; col++) {
@@ -677,9 +719,9 @@ async function writeWorkbook(payload) {
   if (changedRows !== affected.size) fail('Not all Commission modifications were serialized.');
   sheetXml = sheetXml.replace(state.match[0], `<sheetData>${sheetDataBody}</sheetData>`);
   zip.file(table.name, table.xml);
-  // When table structure changes, stale formula addresses in calcChain must
-  // be removed along with its metadata; Excel will rebuild it on next open.
-  if (table.endRow !== originalTableEndRow) {
+  // Removed source formulas also invalidate the calculation chain, even when
+  // the table does not grow. Excel rebuilds it while recalculating on next open.
+  if (table.endRow !== originalTableEndRow || sourceFormulaRemoved) {
     discardStaleCalculationChain(zip);
     const relsXml = await readZipText(zip, 'xl/_rels/workbook.xml.rels');
     zip.file('xl/_rels/workbook.xml.rels', relsXml.replace(/<Relationship\b(?=[^>]*Type="[^"]*\/calcChain")[^>]*\/>/g, ''));
