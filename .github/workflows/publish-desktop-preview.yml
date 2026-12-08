@@ -1,0 +1,85 @@
+name: Publish verified desktop preview download
+
+# One-time distribution of an already-tested build. No application code is run
+# with this job's release-write credentials. Future builds need their own review.
+on:
+  push:
+    branches: ['codex/desktop-ui']
+    paths: ['.github/workflows/publish-desktop-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-verified-desktop-preview-1-2-0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'dmcdonaldphd/ConnectWise-Commission-Tool' && github.ref == 'refs/heads/codex/desktop-ui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify source build and prepared draft release
+        run: |
+          gh api repos/dmcdonaldphd/ConnectWise-Commission-Tool/actions/runs/48098015019 > source-run.json
+          gh api repos/dmcdonaldphd/ConnectWise-Commission-Tool/releases/473976422 > release.json
+          python3 - <<'PY'
+          import json
+          source = json.load(open('source-run.json'))
+          release = json.load(open('release.json'))
+          expected = '461d62dd54532c7d56cd5558ad8172b7029caf13'
+          assert source['head_sha'] == expected and source['conclusion'] == 'success'
+          assert release['draft'] and not release['assets'], 'Do not replace an existing release or its assets'
+          assert release['tag_name'] == 'v1.2.0-desktop-preview'
+          assert release['target_commitish'] == expected
+          PY
+      - name: Download the verified Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16185006116'
+          run-id: '48098015019'
+          github-token: ${{ github.token }}
+          path: package
+          merge-multiple: true
+      - name: Verify checksum and create browser-friendly ZIP
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile
+          folder = pathlib.Path('package')
+          name = 'PHDTech-Commission-Tool-Setup-1.2.0.exe'
+          assert {p.name for p in folder.iterdir()} == {name, 'SHA256SUMS.txt'}
+          data = (folder / name).read_bytes()
+          actual = hashlib.sha256(data).hexdigest()
+          assert actual == '6b2d017cf56386d273a8ebe43a332d4ed2ab493fc13e7a98c3058358e28d1f62'
+          assert actual == (folder / 'SHA256SUMS.txt').read_text(encoding='utf-8-sig').split()[0].lower()
+          assert data[:2] == b'MZ'
+          with zipfile.ZipFile('PHDTech-Commission-Tool-1.2.0-Windows.zip', 'w', compression=zipfile.ZIP_STORED) as archive:
+              for filename in [name, 'SHA256SUMS.txt']:
+                  archive.write(folder / filename, filename)
+          print('Installer matches the verified Windows build; only installer and checksum are distributed.')
+          PY
+      - name: Upload release files
+        run: |
+          gh release upload v1.2.0-desktop-preview package/PHDTech-Commission-Tool-Setup-1.2.0.exe package/SHA256SUMS.txt PHDTech-Commission-Tool-1.2.0-Windows.zip --repo dmcdonaldphd/ConnectWise-Commission-Tool
+      - name: Confirm uploaded files and publish the preview
+        run: |
+          gh api repos/dmcdonaldphd/ConnectWise-Commission-Tool/releases/473976422/assets > assets.json
+          python3 - <<'PY'
+          import json, pathlib
+          files = {
+              'PHDTech-Commission-Tool-Setup-1.2.0.exe': pathlib.Path('package/PHDTech-Commission-Tool-Setup-1.2.0.exe'),
+              'SHA256SUMS.txt': pathlib.Path('package/SHA256SUMS.txt'),
+              'PHDTech-Commission-Tool-1.2.0-Windows.zip': pathlib.Path('PHDTech-Commission-Tool-1.2.0-Windows.zip'),
+          }
+          assets = json.load(open('assets.json'))
+          assert {a['name'] for a in assets} == set(files)
+          assert all(a['state'] == 'uploaded' and a['size'] == files[a['name']].stat().st_size for a in assets)
+          PY
+          gh release edit v1.2.0-desktop-preview --draft=false --prerelease --latest=false --repo dmcdonaldphd/ConnectWise-Commission-Tool
